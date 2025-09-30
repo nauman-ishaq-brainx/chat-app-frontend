@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { authorizedAxios } from "../../axios";
 import { useAuth } from "../../context";
 import { formatTime } from "../../utils/timeUtils";
+import { io, Socket } from "socket.io-client";
 
 export type Message = {
     id: number;
@@ -12,11 +13,19 @@ export type Message = {
 }
 
 export const ChatContent = ({ selectedChat, conversationData, onConversationCreated }: { selectedChat: number | null, conversationData?: any, onConversationCreated?: (conversationId: number) => void }) => {
+
+    console.log("🚀 onConversationCreated", selectedChat);
     const [messages, setMessages] = useState<Message[]>([]);
     const [message, setMessage] = useState<string>("");
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [error, setError] = useState<string>("");
     const { user } = useAuth();
+    const socketRef = useRef<Socket | null>(null);
+    const messagesEndRef = useRef<HTMLDivElement>(null);
+
+    const scrollToBottom = () => {
+        messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    };
 
     const fetchChat = async () => {
         if (!selectedChat || selectedChat === -1) {
@@ -25,12 +34,11 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
             setIsLoading(false);
             return;
         }
-        
+        console.log("🚀 selectedChat", selectedChat);
         try {
             setIsLoading(true);
             setError("");
             const response = await authorizedAxios.get(`${import.meta.env.VITE_API_URL}/messages/${selectedChat}`);
-            console.log(response.data);
             setMessages(response.data.messages || []);
         } catch (error: any) {
             console.error("Failed to fetch messages:", error);
@@ -40,20 +48,97 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
         }
     };
 
+    // Initialize Socket.IO connection
     useEffect(() => {
-        
+        if (!socketRef.current) {
+            socketRef.current = io("http://localhost:3000", {
+                transports: ["websocket"],
+            });
+
+            // Handle connection events
+            socketRef.current.on("connect", () => {
+                console.log("🔌 Connected to Socket.IO server");
+            });
+
+            socketRef.current.on("disconnect", () => {
+                console.log("🔌 Disconnected from Socket.IO server");
+            });
+
+            socketRef.current.on("connect_error", (error) => {
+                console.error("🔌 Socket.IO connection error:", error);
+            });
+        }
+
+        return () => {
+            if (socketRef.current) {
+                socketRef.current.disconnect();
+                socketRef.current = null;
+            }
+        };
+    }, []);
+
+    // Join room when selectedChat changes
+    useEffect(() => {
+        if (socketRef.current && selectedChat && selectedChat !== -1 && user?.id) {
+          const joinRoomData = {
+            conversationId: selectedChat,
+            userId: user.id,
+          };
+      
+          console.log("🚪 Joining room:", joinRoomData);
+          socketRef.current.emit("joinRoom", joinRoomData);
+      
+          const handleJoinRoom = (response: any) => {
+            console.log("✅ Joined room response:", response);
+          };
+      
+          const handleNewMessage = (response: any) => {
+            console.log("✅ new message", response);
+            // Only refetch if the event belongs to current chat
+            if (response.conversationId === selectedChat) {
+              fetchChat();
+            }
+          };
+      
+          socketRef.current.on("joinRoom", handleJoinRoom);
+          socketRef.current.on("newMessage", handleNewMessage);
+      
+          // 🔴 Cleanup: remove listeners when chat changes
+          return () => {
+            socketRef.current?.off("joinRoom", handleJoinRoom);
+            socketRef.current?.off("newMessage", handleNewMessage);
+          };
+        }
+      }, [selectedChat, user?.id]);
+    useEffect(() => {
         fetchChat();
     }, [selectedChat]);
+
+    // Scroll to bottom when messages change
+    useEffect(() => {
+        scrollToBottom();
+    }, [messages]);
 
 
    async function handleSendMessage(message: string) {
         try {
+            // Prepare the request body based on whether we have a conversation ID or need recipientId
+            const requestBody: any = { content: message };
             
-            const response = await authorizedAxios.post(`${import.meta.env.VITE_API_URL}/messages`, { 
-                content: message,
-                recipientId: conversationData?.other_user_id // Using other_user_id from conversation data
-            });
+            if (selectedChat && selectedChat !== -1) {
+                // If we have a conversation ID, use it
+                requestBody.conversationId = selectedChat;
+            } else if (conversationData?.other_user_id) {
+                // If no conversation ID but we have recipientId, use that
+                requestBody.recipientId = conversationData.other_user_id;
+            }
+            
+            const response = await authorizedAxios.post(`${import.meta.env.VITE_API_URL}/messages`, requestBody);
+            console.log("🚀 response", response.data);
+            console.log(onConversationCreated)
+            
             onConversationCreated?.(response.data.conversationId);
+            socketRef.current?.emit("sendMessage", response.data);
             
             // Add the new message to the local state
             fetchChat();
@@ -134,6 +219,12 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
                   
                           {/* Message Bubble */}
                           <div className="flex flex-col">
+                            {/* Sender Name - only show for other users or in group chats */}
+                            {!fromCurrentUser && (
+                              <div className="text-xs text-gray-600 mb-1">
+                                {message.sender_name}
+                              </div>
+                            )}
                             <div className={`px-4 py-2 rounded-lg ${
                               fromCurrentUser ? 'bg-blue-500 text-white' : 'bg-white text-gray-900 border border-gray-200'
                             }`}>
@@ -149,6 +240,8 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
                     
                   })
                 )}
+                {/* Invisible element to scroll to */}
+                <div ref={messagesEndRef} />
             </div>
             
             {/* Message Input Area */}

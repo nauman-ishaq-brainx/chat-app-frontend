@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { authorizedAxios } from "../../axios";
+import { useAuth } from "../../context";
 
 type User = {
     id: number;
@@ -15,6 +16,7 @@ type NewDmModalProps = {
 };
 
 export const NewDmModal = ({ isOpen, onClose, onSelectUser, existingConversations = [] }: NewDmModalProps) => {
+    const {user} = useAuth();
     const [users, setUsers] = useState<User[]>([]);
     const [searchTerm, setSearchTerm] = useState("");
     const [isLoading, setIsLoading] = useState(false);
@@ -31,7 +33,7 @@ export const NewDmModal = ({ isOpen, onClose, onSelectUser, existingConversation
             setIsLoading(true);
             setError("");
             const response = await authorizedAxios.get(`${import.meta.env.VITE_API_URL}/users`);
-            setUsers(response.data);
+            setUsers(response.data.filter((currUser: User) => currUser.id !== user?.id));
         } catch (error: any) {
             console.error("Failed to fetch users:", error);
             setError("Failed to load users. Please try again.");

@@ -51,7 +51,6 @@ export const MessageList = () => {
             other_user_name: user.name,
             created_at: new Date().toISOString()
         };
-        console.log(newDm);
         
         // Add the new DM to the list
         setDms(prevDms => [newDm, ...prevDms]);
@@ -62,7 +61,6 @@ export const MessageList = () => {
 
     const handleConversationCreated = (conversationId: number) => {
         // Update the DM list with the new conversation ID
-        console.log(conversationId);
         setDms(prevDms => 
             prevDms.map(dm => 
                 dm.id === -1
@@ -78,8 +76,8 @@ export const MessageList = () => {
 
     return (
         <div className="flex h-full">
-            {/* Chat List Sidebar */}
-            <div className="w-80 bg-white border-r border-gray-200 flex flex-col">
+            {/* Fixed Chat List Sidebar */}
+            <div className="fixed left-0 w-80 bg-white border-r border-gray-200 flex flex-col h-[calc(100vh-4rem-5vh)] top-[calc(4rem+5vh)] z-40">
                 {/* Header */}
                 <div className="flex justify-between items-center p-4 border-b border-gray-200">
                     <h2 className="text-lg font-semibold text-gray-900">Direct Messages</h2>
@@ -158,11 +156,13 @@ export const MessageList = () => {
 
             {/* Chat Content - Only show if there are messages and a chat is selected */}
             {dms.length > 0 && selectedChat && (
-                <ChatContent 
-                    selectedChat={selectedChat} 
-                    conversationData={dms.find(chat => chat.id === selectedChat)}
-                    onConversationCreated={handleConversationCreated}
-                />
+                <div className="ml-80 flex-1 h-[calc(100vh-4rem-5vh)]">
+                    <ChatContent 
+                        selectedChat={selectedChat} 
+                        conversationData={dms.find(chat => chat.id === selectedChat)}
+                        onConversationCreated={handleConversationCreated}
+                    />
+                </div>
             )}
 
             {/* New DM Modal */}
