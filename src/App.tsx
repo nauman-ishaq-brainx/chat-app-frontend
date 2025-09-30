@@ -1,0 +1,38 @@
+// src/App.tsx
+import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
+import { Login } from "./components/auth/Login";
+import { Signup } from "./components/auth/Signup";
+import ProtectedRoute from "./components/routes/ProtectedRoute";
+import UnprotectedRoute from "./components/routes/UnprotectedRoute";
+import { Dashboard } from "./components/dashboard/Dashboard";
+
+// ----- Protected & Unprotected Route Wrappers -----
+
+
+// ----- App -----
+function App() {
+  return (
+    <Router>
+    <Routes>
+      <Route path="/login" element={
+        <UnprotectedRoute>
+          <Login />
+        </UnprotectedRoute>
+      } />
+      <Route path="/signup" element={
+        <UnprotectedRoute>
+          <Signup />
+        </UnprotectedRoute>
+      } />
+      <Route path="/" element={
+        <ProtectedRoute> 
+          <Dashboard />
+        </ProtectedRoute>
+      } />
+      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+    </Routes>
+    </Router>
+  );
+}
+
+export default App;
