@@ -2,7 +2,9 @@ import { useEffect, useState, useRef } from "react";
 import { authorizedAxios } from "../../axios";
 import { useAuth } from "../../context";
 import { formatTime } from "../../utils/timeUtils";
+import { isVoiceMessage } from "../../utils/fileUtils";
 import { io, Socket } from "socket.io-client";
+import { VoiceMessage } from "./VoiceMessage";
 
 export type Message = {
     id: number;
@@ -10,15 +12,17 @@ export type Message = {
     created_at: string;
     sender_id: number;
     sender_name: string;
+    file_url: string | null;
 }
 
 export const ChatContent = ({ selectedChat, conversationData, onConversationCreated }: { selectedChat: number | null, conversationData?: any, onConversationCreated?: (conversationId: number) => void }) => {
 
-    console.log("🚀 onConversationCreated", selectedChat);
     const [messages, setMessages] = useState<Message[]>([]);
     const [message, setMessage] = useState<string>("");
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [error, setError] = useState<string>("");
+    const [selectedFile, setSelectedFile] = useState<File | null>(null);
+    const [isUploading, setIsUploading] = useState<boolean>(false);
     const { user } = useAuth();
     const socketRef = useRef<Socket | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -34,7 +38,6 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
             setIsLoading(false);
             return;
         }
-        console.log("🚀 selectedChat", selectedChat);
         try {
             setIsLoading(true);
             setError("");
@@ -95,9 +98,8 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
           const handleNewMessage = (response: any) => {
             console.log("✅ new message", response);
             // Only refetch if the event belongs to current chat
-            if (response.conversationId === selectedChat) {
               fetchChat();
-            }
+            
           };
       
           socketRef.current.on("joinRoom", handleJoinRoom);
@@ -121,31 +123,54 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
 
 
    async function handleSendMessage(message: string) {
+        if (!message.trim() && !selectedFile) return;
+
         try {
-            // Prepare the request body based on whether we have a conversation ID or need recipientId
-            const requestBody: any = { content: message };
+            setIsUploading(true);
+            
+            // Create FormData for file upload
+            const formData = new FormData();
+            formData.append('content', message);
+            
+            // Add file if selected
+            if (selectedFile) {
+                formData.append('file', selectedFile);
+            }
             
             if (selectedChat && selectedChat !== -1) {
                 // If we have a conversation ID, use it
-                requestBody.conversationId = selectedChat;
+                formData.append('conversationId', selectedChat.toString());
             } else if (conversationData?.other_user_id) {
                 // If no conversation ID but we have recipientId, use that
-                requestBody.recipientId = conversationData.other_user_id;
+                formData.append('recipientId', conversationData.other_user_id.toString());
             }
             
-            const response = await authorizedAxios.post(`${import.meta.env.VITE_API_URL}/messages`, requestBody);
-            console.log("🚀 response", response.data);
-            console.log(onConversationCreated)
+            const response = await authorizedAxios.post(`${import.meta.env.VITE_API_URL}/messages`, formData, {
+                headers: {
+                    'Content-Type': 'multipart/form-data',
+                },
+            });
             
-            onConversationCreated?.(response.data.conversationId);
+            console.log("🚀 response.data", response.data);
+            
+            // Call onConversationCreated if we got a new conversation ID
+            if (response.data.conversationId) {
+                onConversationCreated?.(response.data.conversationId);
+            }
+            
             socketRef.current?.emit("sendMessage", response.data);
+            
+            // Clear form
+            setMessage("");
+            setSelectedFile(null);
             
             // Add the new message to the local state
             fetchChat();
-            setMessage(""); // Clear the input field
         } catch (error: any) {
             console.error("Failed to send message:", error);
             setError("Failed to send message. Please try again.");
+        } finally {
+            setIsUploading(false);
         }
     }
 
@@ -187,9 +212,9 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
     }
 
     return (
-        <div className="flex-1 bg-gray-50 flex flex-col">
+        <div className="flex-1 bg-gray-50 flex flex-col relative">
             {/* Messages Container */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div className="flex-1 overflow-y-auto p-4 pb-32">
                 {messages.length === 0 ? (
                     <div className="flex items-center justify-center h-full">
                         <div className="text-center text-gray-500">
@@ -228,7 +253,36 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
                             <div className={`px-4 py-2 rounded-lg ${
                               fromCurrentUser ? 'bg-blue-500 text-white' : 'bg-white text-gray-900 border border-gray-200'
                             }`}>
-                              <p className="text-sm">{message.content}</p>
+                              {/* Message Content */}
+                              {message.content && (
+                                <p className="text-sm mb-2">{message.content}</p>
+                              )}
+                              
+                              {/* File Display - Image or Voice */}
+                              {message.file_url && (
+                                <div className="mt-2">
+                                  {isVoiceMessage(message.file_url) ? (
+                                    // Voice Message Component
+                                    <VoiceMessage 
+                                      fileUrl={message.file_url}
+                                      apiUrl={import.meta.env.VITE_API_URL}
+                                    />
+                                  ) : (
+                                    // Image Display
+                                    <img 
+                                      src={`${import.meta.env.VITE_API_URL}${message.file_url}`} 
+                                      alt="Shared image" 
+                                      className="max-w-xs max-h-64 rounded-lg object-cover cursor-pointer hover:opacity-90 transition-opacity"
+                                      onClick={() => window.open(`${import.meta.env.VITE_API_URL}${message.file_url}`, '_blank')}
+                                      onError={(e) => {
+                                        console.error("❌ Image failed to load:", `${import.meta.env.VITE_API_URL}${message.file_url}`);
+                                        const target = e.target as HTMLImageElement;
+                                        target.style.display = 'none';
+                                      }}
+                                    />
+                                  )}
+                                </div>
+                              )}
                             </div>
                             <div className={`text-xs text-gray-500 mt-1 ${fromCurrentUser ? 'text-right' : 'text-left'}`}>
                               {formatTime(message.created_at)}
@@ -244,20 +298,72 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
                 <div ref={messagesEndRef} />
             </div>
             
-            {/* Message Input Area */}
-            <div className="border-t border-gray-200 bg-white p-4">
+            {/* Fixed Message Input Area */}
+            <div className="fixed bottom-0 left-80 right-0 border-t border-gray-200 bg-white p-4 z-30">
+                {/* Selected File Display */}
+                {selectedFile && (
+                    <div className="mb-3 p-2 bg-gray-50 rounded-lg flex items-center justify-between">
+                        <div className="flex items-center space-x-2">
+                            <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
+                            </svg>
+                            <span className="text-sm text-gray-700">{selectedFile.name}</span>
+                            <span className="text-xs text-gray-500">({(selectedFile.size / 1024 / 1024).toFixed(2)} MB)</span>
+                        </div>
+                        <button
+                            onClick={() => setSelectedFile(null)}
+                            className="text-gray-400 hover:text-gray-600"
+                        >
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                        </button>
+                    </div>
+                )}
+                
                 <div className="flex items-center space-x-3">
+                    {/* File Input */}
+                    <label className="cursor-pointer p-2 text-gray-500 hover:text-gray-700 transition-colors">
+                        <input
+                            type="file"
+                            accept="image/*,audio/*"
+                            className="hidden"
+                            onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                    setSelectedFile(file);
+                                }
+                            }}
+                        />
+                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
+                        </svg>
+                    </label>
+                    
                     <input
                         type="text"
                         placeholder="Type a message..."
                         className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none"
                         value={message}
                         onChange={(e) => setMessage(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                                handleSendMessage(message);
+                            }
+                        }}
                     />
-                    <button onClick={() => handleSendMessage(message)} className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors">
-                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-                        </svg>
+                    <button 
+                        onClick={() => handleSendMessage(message)} 
+                        disabled={isUploading || (!message.trim() && !selectedFile)}
+                        className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        {isUploading ? (
+                            <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
+                        ) : (
+                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                            </svg>
+                        )}
                     </button>
                 </div>
             </div>
