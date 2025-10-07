@@ -5,6 +5,7 @@ import { Signup } from "./components/auth/Signup";
 import ProtectedRoute from "./components/routes/ProtectedRoute";
 import UnprotectedRoute from "./components/routes/UnprotectedRoute";
 import { Dashboard } from "./components/dashboard/Dashboard";
+import AiVoiceCall from "./components/VoiceCall";
 
 // ----- Protected & Unprotected Route Wrappers -----
 
@@ -18,6 +19,11 @@ function App() {
         <UnprotectedRoute>
           <Login />
         </UnprotectedRoute>
+      } />
+      <Route path="/call" element={
+        <ProtectedRoute>
+          <AiVoiceCall />
+        </ProtectedRoute>
       } />
       <Route path="/signup" element={
         <UnprotectedRoute>

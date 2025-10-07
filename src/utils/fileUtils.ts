@@ -1,5 +1,5 @@
 export const isVoiceMessage = (fileUrl: string): boolean => {
-    const audioExtensions = ['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.webm'];
+    const audioExtensions = ['.mp3', '.wav', '.m4a', '.ogg', '.aac', '.webm', '.mp4'];
     return audioExtensions.some(ext => fileUrl.toLowerCase().includes(ext));
 };
 

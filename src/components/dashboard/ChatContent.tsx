@@ -5,24 +5,25 @@ import { formatTime } from "../../utils/timeUtils";
 import { isVoiceMessage } from "../../utils/fileUtils";
 import { io, Socket } from "socket.io-client";
 import { VoiceMessage } from "./VoiceMessage";
+import { VoiceRecorder } from "./VoiceRecorder";
 
 export type Message = {
-    id: number;
+    id: number | string;
     content: string;
     created_at: string;
-    sender_id: number;
+    sender_id: number | string;
     sender_name: string;
     file_url: string | null;
 }
 
 export const ChatContent = ({ selectedChat, conversationData, onConversationCreated }: { selectedChat: number | null, conversationData?: any, onConversationCreated?: (conversationId: number) => void }) => {
-
     const [messages, setMessages] = useState<Message[]>([]);
     const [message, setMessage] = useState<string>("");
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [error, setError] = useState<string>("");
     const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [isUploading, setIsUploading] = useState<boolean>(false);
+    const [isRecording, setIsRecording] = useState<boolean>(false);
     const { user } = useAuth();
     const socketRef = useRef<Socket | null>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -60,15 +61,15 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
 
             // Handle connection events
             socketRef.current.on("connect", () => {
-                console.log("🔌 Connected to Socket.IO server");
+                // console.log("🔌 Connected to Socket.IO server");
             });
 
             socketRef.current.on("disconnect", () => {
-                console.log("🔌 Disconnected from Socket.IO server");
+                // console.log("🔌 Disconnected from Socket.IO server");
             });
 
             socketRef.current.on("connect_error", (error) => {
-                console.error("🔌 Socket.IO connection error:", error);
+                // console.error("🔌 Socket.IO connection error:", error);
             });
         }
 
@@ -125,47 +126,26 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
    async function handleSendMessage(message: string) {
         if (!message.trim() && !selectedFile) return;
 
+        // Check if this is an AI agent conversation
+        const isAIAgent = conversationData?.other_user_id === Number(import.meta.env.VITE_AI_AGENT_ID);
+        console.log("🚀 conversationData", conversationData, import.meta.env.VITE_AI_AGENT_ID);
+        
+        // For AI agent, only allow voice files
+        if (isAIAgent && selectedFile && !isVoiceMessage(selectedFile.name)) {
+            setError("AI agent only accepts voice messages. Please select an audio file.");
+            return;
+        }
+
         try {
             setIsUploading(true);
             
-            // Create FormData for file upload
-            const formData = new FormData();
-            formData.append('content', message);
-            
-            // Add file if selected
-            if (selectedFile) {
-                formData.append('file', selectedFile);
+            if (isAIAgent) {
+                // Handle AI agent conversation
+                await handleAIAgentMessage(message);
+            } else {
+                // Handle regular conversation
+                await handleRegularMessage(message);
             }
-            
-            if (selectedChat && selectedChat !== -1) {
-                // If we have a conversation ID, use it
-                formData.append('conversationId', selectedChat.toString());
-            } else if (conversationData?.other_user_id) {
-                // If no conversation ID but we have recipientId, use that
-                formData.append('recipientId', conversationData.other_user_id.toString());
-            }
-            
-            const response = await authorizedAxios.post(`${import.meta.env.VITE_API_URL}/messages`, formData, {
-                headers: {
-                    'Content-Type': 'multipart/form-data',
-                },
-            });
-            
-            console.log("🚀 response.data", response.data);
-            
-            // Call onConversationCreated if we got a new conversation ID
-            if (response.data.conversationId) {
-                onConversationCreated?.(response.data.conversationId);
-            }
-            
-            socketRef.current?.emit("sendMessage", response.data);
-            
-            // Clear form
-            setMessage("");
-            setSelectedFile(null);
-            
-            // Add the new message to the local state
-            fetchChat();
         } catch (error: any) {
             console.error("Failed to send message:", error);
             setError("Failed to send message. Please try again.");
@@ -174,9 +154,100 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
         }
     }
 
+    async function handleAIAgentMessage(message: string) {
+        // Create FormData for AI agent
+        const formData = new FormData();
+        formData.append('message', message);
+        formData.append('recipientId', Number(import.meta.env.VITE_AI_AGENT_ID).toString());
+        
+        // Add file if selected (only voice files allowed)
+        if (selectedFile) {
+            formData.append('file', selectedFile);
+        }
 
-    const isCurrentUser = (senderId: number) => {
+        // Clear form immediately
+        setMessage("");
+        setSelectedFile(null);
+
+        // Send to AI agent endpoint
+        const response = await authorizedAxios.post(`${import.meta.env.VITE_API_URL}/ai-agent/chat`, formData, {
+            headers: {
+                'Content-Type': 'multipart/form-data',
+            },
+        });
+        console.log("🚀 response", response);
+
+        // Reload the page to fetch fresh messages from the server
+        window.location.reload();
+    }
+
+    async function handleRegularMessage(message: string) {
+        // Create FormData for regular conversation
+        const formData = new FormData();
+        formData.append('content', message);
+        
+        // Add file if selected
+        if (selectedFile) {
+            formData.append('file', selectedFile);
+        }
+        
+        if (selectedChat && selectedChat !== -1) {
+            // If we have a conversation ID, use it
+            formData.append('conversationId', selectedChat.toString());
+        } else if (conversationData?.other_user_id) {
+            // If no conversation ID but we have recipientId, use that
+            formData.append('recipientId', conversationData.other_user_id.toString());
+        }
+        
+        const response = await authorizedAxios.post(`${import.meta.env.VITE_API_URL}/messages`, formData, {
+            headers: {
+                'Content-Type': 'multipart/form-data',
+            },
+        });
+
+        
+        // Call onConversationCreated if we got a new conversation ID
+        if (response.data.conversationId) {
+            onConversationCreated?.(response.data.conversationId);
+        }
+        
+        socketRef.current?.emit("sendMessage", response.data);
+        
+        // Clear form
+        setMessage("");
+        setSelectedFile(null);
+        
+        // Add the new message to the local state
+        fetchChat();
+    }
+
+
+    const isCurrentUser = (senderId: number | string) => {
         return user?.id === senderId
+    };
+
+    const handleVoiceRecordingComplete = (audioBlob: Blob) => {
+        // Determine file extension based on MIME type
+        let extension = 'webm';
+        if (audioBlob.type.includes('mp4')) {
+            extension = 'mp4';
+        } else if (audioBlob.type.includes('wav')) {
+            extension = 'wav';
+        } else if (audioBlob.type.includes('ogg')) {
+            extension = 'ogg';
+        }
+        
+        // Convert blob to proper File object with correct MIME type and extension
+        const audioFile = new File([audioBlob], `voice-${Date.now()}.${extension}`, { 
+            type: audioBlob.type,
+            lastModified: Date.now()
+        });
+        setSelectedFile(audioFile);
+        setIsRecording(false);
+    };
+
+    const handleVoiceRecordingCancel = () => {
+        setIsRecording(false);
     };
 
     if (isLoading) {
@@ -300,8 +371,18 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
             
             {/* Fixed Message Input Area */}
             <div className="fixed bottom-0 left-80 right-0 border-t border-gray-200 bg-white p-4 z-30">
+                {/* Voice Recorder */}
+                {isRecording && (
+                    <div className="mb-3">
+                        <VoiceRecorder
+                            onRecordingComplete={handleVoiceRecordingComplete}
+                            onCancel={handleVoiceRecordingCancel}
+                        />
+                    </div>
+                )}
+
                 {/* Selected File Display */}
-                {selectedFile && (
+                {selectedFile && !isRecording && (
                     <div className="mb-3 p-2 bg-gray-50 rounded-lg flex items-center justify-between">
                         <div className="flex items-center space-x-2">
                             <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -326,7 +407,7 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
                     <label className="cursor-pointer p-2 text-gray-500 hover:text-gray-700 transition-colors">
                         <input
                             type="file"
-                            accept="image/*,audio/*"
+                            accept={conversationData?.other_user_id === Number(import.meta.env.VITE_AI_AGENT_ID) ? "audio/*" : "image/*,audio/*"}
                             className="hidden"
                             onChange={(e) => {
                                 const file = e.target.files?.[0];
@@ -335,10 +416,25 @@ export const ChatContent = ({ selectedChat, conversationData, onConversationCrea
                                 }
                             }}
                         />
+                        {/* Paperclip icon for file upload (both AI agent and regular conversations) */}
                         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
                         </svg>
                     </label>
+
+                    {/* Voice Record Button - Only for AI agent */}
+                    {conversationData?.other_user_id === Number(import.meta.env.VITE_AI_AGENT_ID) && (
+                        <button
+                            onClick={() => setIsRecording(true)}
+                            disabled={isRecording || isUploading}
+                            className="p-2 text-gray-500 hover:text-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            title="Record voice message"
+                        >
+                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+                            </svg>
+                        </button>
+                    )}
                     
                     <input
                         type="text"
