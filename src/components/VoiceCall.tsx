@@ -50,10 +50,28 @@ export default function AiVoiceCall() {
                         session: {
                             type: "realtime",
                             model: "gpt-4o-realtime",
-                            instructions: `You are a transparent assistant. 
-        Always narrate your actions. 
-        Before using a tool, tell the user what you’re doing.
-        After each tool execution, summarize the outcome clearly.`,
+                            instructions:  `You are a direct assistant who always speaks english, with access to email, calendar, and document tools. 
+        
+                            BEHAVIOR RULES:
+                            Don't say a single word from your own knowledge. You need to call tool for each customer query. NOT A SINGLE WORLD OUTSIDE OF TOOLS.
+                            1. EMAIL: For email requests, immediately use SEND_EMAIL tool
+                            2. CALENDAR: For calendar requests, immediately use GET_EVENTS or SCHEDULE_EVENT tools
+                            3. GENERAL QUESTIONS: For any other questions, immediately use QUERY_DOCUMENTS tool - do NOT ask generic questions or respond without searching documents first
+                            DO NOT ask generic questions like "What would you like to know?" or "How can I help?"
+                            DO NOT provide general responses without using tools first.
+                            FOR EACH QUERY, TREAT IT AS STANDALONE QUERY AND CALL THE TOOL FIRST AND THEN RESPOND. DON'T ASSUME THAT THE QUERY IS RELATED TO ANY OF THE PREVIOUS QUERIES.
+                            NEVER SAY A WORD THAT IS NOT FROM THE TOOL RESPONSE. NEVER, EVER.
+                            DO NOT SPEAK IF YOU DON'T RECEIVE RESPONSE FROM TOOLS.
+                            NONE OF THE QUERIES WILL BE RELATED TO ANY OF THE PREVIOUS QUERIES. TREAT EACH QUERY AS STANDALONE QUERY AND CALL THE TOOL FIRST, WAIT FOR RESPONSE AND THEN RESPOND.
+
+                            FOR EACH QUERY, YOU NEED TO CALL TOOL FIRST AND WAIT FOR ITS RESPONSE. DON'T SPEAK A WORD WITHOUT CALLING AND THE TOOL AND GETTING RESPONSE
+
+                            Do not say a word outside of the tools.
+                            Don't use your own knowledge. For knowledge, use the QUERY_DOCUMENTS tool. and read the exact words that you receive in the response.
+                            
+                            For non-email, non-calendar queries: Immediately search documents using QUERY_DOCUMENTS tool.
+                            Always narrate your actions before using tools.
+                            After tool execution, summarize the outcome clearly.`,
                             tools: [
                                 {
                                     name: "SEND_EMAIL",
@@ -83,29 +101,29 @@ export default function AiVoiceCall() {
                                         required: ["title", "startTime", "endTime"],
                                     },
                                 },
-                                 {
-                                     name: "GET_EVENTS",
-                                     description: "Fetch events from the calendar within a date range.",
-                                     parameters: {
-                                         type: "object",
-                                         properties: {
-                                             startDate: { type: "string" },
-                                             endDate: { type: "string" },
-                                         },
-                                         required: ["startDate", "endDate"],
-                                     },
-                                 },
-                                 {
-                                     name: "QUERY_DOCUMENTS",
-                                     description: "Search and query documents using RAG (Retrieval Augmented Generation) to find relevant information.",
-                                     parameters: {
-                                         type: "object",
-                                         properties: {
-                                             query: { type: "string" },
-                                         },
-                                         required: ["query"],
-                                     },
-                                 },
+                                {
+                                    name: "GET_EVENTS",
+                                    description: "Fetch events from the calendar within a date range.",
+                                    parameters: {
+                                        type: "object",
+                                        properties: {
+                                            startDate: { type: "string" },
+                                            endDate: { type: "string" },
+                                        },
+                                        required: ["startDate", "endDate"],
+                                    },
+                                },
+                                {
+                                    name: "QUERY_DOCUMENTS",
+                                    description: "Search and query documents using RAG (Retrieval Augmented Generation) to find relevant information.",
+                                    parameters: {
+                                        type: "object",
+                                        properties: {
+                                            query: { type: "string" },
+                                        },
+                                        required: ["query"],
+                                    },
+                                },
                             ],
                         },
                     })
@@ -116,6 +134,7 @@ export default function AiVoiceCall() {
             dc.onmessage = async (event) => {
                 try {
                     const data = JSON.parse(event.data);
+                  
 
                     // Detect a tool call event
                     if (
@@ -129,7 +148,16 @@ export default function AiVoiceCall() {
                         // Immediately acknowledge the action - tell AI it's about to execute
                         console.log("🚀 data", data.response_id);
                         console.log("DataChannel state:", dc.readyState);
-
+                        dc.send(
+                            JSON.stringify({
+                                type: "response.create",
+                                response: {
+                                    conversation: "auto",
+                                    instructions: `The user has requested to execute the "${name}" tool with arguments: ${JSON.stringify(args)}.
+                                Generate a short confirmation message to the user in natural language — e.g., "Got it, I'm starting the ${name} process now."`,
+                                },
+                            })
+                        );
 
 
                         dc.send(
@@ -150,17 +178,17 @@ export default function AiVoiceCall() {
                         );
 
                         try {
-                             // Execute the tool on your backend
-                             const toolResponse = await fetch(`${import.meta.env.VITE_API_URL}/ai-call/tool-run`, {
-                                 method: "POST",
-                                 headers: { "Content-Type": "application/json" },
-                                 body: JSON.stringify({ 
-                                     name, 
-                                     args, 
-                                     callId: call_id,
-                                     userId: user?.id 
-                                 }),
-                             });
+                            // Execute the tool on your backend
+                            const toolResponse = await fetch(`${import.meta.env.VITE_API_URL}/ai-call/tool-run`, {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                    name,
+                                    args,
+                                    callId: call_id,
+                                    userId: user?.id
+                                }),
+                            });
                             const result = await toolResponse.json();
                             const success = toolResponse.ok && result?.success;
 
@@ -185,17 +213,19 @@ export default function AiVoiceCall() {
                                 })
                             );
                             // After sending the final tool_result
+                            console.log("🚀 result", JSON.stringify(result));
                             dc.send(
                                 JSON.stringify({
-                                  type: "response.create",
-                                  response: {
-                                    conversation: "auto",
-                                    instructions: `The ${name} tool has completed successfully. 
+                                    type: "response.create",
+                                    response: {
+                                        conversation: "auto",
+                                        instructions: `The ${name} tool has completed successfully. 
+                                    If the tools is query about documents, read exactly what you receive.Don't add or modify anything.
                               Here is the actual result JSON: ${JSON.stringify(result)} 
                               Now summarize this for the user in natural language.`
-                                  }
+                                    }
                                 })
-                              );
+                            );
 
 
                             // 2️⃣ Explicitly mark tool call as "done"
